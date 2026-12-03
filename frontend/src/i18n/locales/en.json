@@ -2232,7 +2232,7 @@
       "clearSession": "Disconnect",
       "noSession": "No active session",
       "sessionActive": "Session active",
-      "scope": "Syncs your CIC or Crédit Mutuel current and savings accounts (Livret A, LDDS, PEL…), which the PSD2 bank connection does not return. Balances only.",
+      "scope": "Syncs your CIC or Crédit Mutuel current accounts, savings accounts (Livret A, LDDS, PEL…) and loans, which the PSD2 bank connection does not return. Balances and outstanding capital only.",
       "errors": {
         "tooManyAttempts": "Too many attempts. Please wait before retrying.",
         "invalidCredentials": "Invalid customer number or password. Check the selected bank too.",

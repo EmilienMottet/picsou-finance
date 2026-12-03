@@ -2135,6 +2135,96 @@ async fn cic_end_to_end_native_through_test_app() {
     let _ = SidecarBank::Cic; // verify bank enum linkage
 }
 
+/// A loan row as the site renders it: no holder, the outstanding capital in the debit column.
+fn cic_loan_row(index: usize, title: &str, number: &str, amount: &str) -> String {
+    format!(
+        r#"
+<tr>
+<td colspan="1" class="_c1 decal1 _c1"><a href="https://www.cic.fr/fr/banque/ConsultationCreditAmo.aspx?webid=0b{index}" target="_self">
+<span><span class="_c1 ei_sdsf_title _c1">{title}</span> <span class="_c1 nowrap doux _c1">{number}</span> </span></a> </td>
+<td class="d nowrap ei_sdsf_solde"><span class="ei_sdsf_montant neg">{amount}</span></td><td class="d nowrap "></td>
+</tr>"#
+    )
+}
+
+fn cic_page_with_loans(loans: &str) -> String {
+    let checking = cic_accounts_table(
+        "Comptes courants",
+        &cic_account_row(0, "COMPTE COURANT", "10000 000123456 01", "+10,00 EUR"),
+    );
+    let loans = cic_accounts_table("Cr&#233;dits", loans);
+    format!(
+        r#"<html><body>{CIC_LOGOUT}<form id="I0:P:F" method="post">{checking}{loans}</form></body></html>"#
+    )
+}
+
+#[test]
+fn the_loans_table_is_read_as_loans_with_their_outstanding_capital_as_a_debit() {
+    let page = cic_page_with_loans(&format!(
+        "{}{}",
+        cic_loan_row(
+            0,
+            "PRET IMMOBILIER",
+            "10000 000123456 05",
+            "-150&nbsp;000,25 EUR"
+        ),
+        cic_loan_row(
+            1,
+            "Prêt Travaux",
+            "10000 000123456 06",
+            "-1&nbsp;200,00 EUR"
+        ),
+    ));
+
+    let (accounts, skipped, categories) = cic::parse_accounts_listing(&page).unwrap();
+
+    let loans: Vec<_> = accounts
+        .iter()
+        .filter(|a| a.account_type == "LOAN")
+        .map(|a| (a.id.as_str(), a.name.as_str(), a.balance_eur))
+        .collect();
+    assert_eq!(
+        loans,
+        vec![
+            ("1000000012345605", "Pret Immobilier", d("-150000.25")),
+            ("1000000012345606", "Prêt Travaux", d("-1200.00")),
+        ]
+    );
+    assert!(skipped.is_empty());
+    assert_eq!(categories, vec!["CHECKING", "LOANS"]);
+}
+
+#[test]
+fn an_empty_loans_table_still_counts_as_read() {
+    let page = cic_page_with_loans("");
+
+    assert_eq!(cic::categories_read(&page), vec!["CHECKING", "LOANS"]);
+}
+
+#[test]
+fn a_loan_row_without_its_number_or_its_capital_fails_the_page() {
+    let complete = cic_loan_row(0, "PRET IMMOBILIER", "10000 000123456 05", "-1,00 EUR");
+    for (case, row) in [
+        (
+            "no number",
+            complete.replace(
+                r#"<span class="_c1 nowrap doux _c1">10000 000123456 05</span>"#,
+                "",
+            ),
+        ),
+        (
+            "no capital",
+            complete.replace(
+                r#"<span class="ei_sdsf_montant neg">-1,00 EUR</span>"#,
+                "-1,00 EUR",
+            ),
+        ),
+    ] {
+        let err = cic::parse_accounts_listing(&cic_page_with_loans(&row)).unwrap_err();
+        assert_eq!(err.code, cic::FORMAT_CHANGED, "{case}");
+    }
+}
+
 /// A fake bank without a second factor: a login lands in the customer space at once.
 async fn cic_bank_without_second_factor() -> MockServer {
     let bank = MockServer::start().await;

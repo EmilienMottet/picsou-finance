@@ -2232,7 +2232,7 @@
       "clearSession": "Déconnecter",
       "noSession": "Aucune session active",
       "sessionActive": "Session active",
-      "scope": "Synchronise vos comptes courants et vos livrets d'épargne CIC ou Crédit Mutuel (Livret A, LDDS, PEL et autres) que la connexion bancaire DSP2 ne remonte pas, en récupérant les soldes.",
+      "scope": "Synchronise vos comptes courants, vos livrets d'épargne (Livret A, LDDS, PEL et autres) et vos crédits CIC ou Crédit Mutuel que la connexion bancaire DSP2 ne remonte pas, en récupérant les soldes et le capital restant dû.",
       "errors": {
         "tooManyAttempts": "Trop de tentatives. Veuillez patienter.",
         "invalidCredentials": "Identifiant ou mot de passe invalide. Vérifiez aussi la banque choisie.",

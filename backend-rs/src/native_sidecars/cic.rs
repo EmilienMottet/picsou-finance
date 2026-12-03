@@ -6,7 +6,7 @@
 //! - `POST /initiate` `{login, password, sessionState?, unattended?}`
 //! - `POST /complete` `{processId, code?}`
 //! - `POST /accounts` `{sessionState}` -> `[{externalId, name, type, balanceEur, snapshotComplete}]`
-//! - `POST /accounts/listing` `{sessionState}` -> `{accounts: [...], categoriesRead: ["CHECKING"|"SAVINGS"]}`
+//! - `POST /accounts/listing` `{sessionState}` -> `{accounts: [...], categoriesRead: ["CHECKING"|"SAVINGS"|"LOANS"]}`
 //!
 //! Every `POST` body takes an optional `bank`, `"CIC"` (the default) or `"CREDIT_MUTUEL"`: the
 //! site the request is for. The Python sidecar does not know the field and refuses it.
@@ -42,6 +42,8 @@ pub const DEFAULT_CANCEL_PATH: &str = "/fr/banque/async/otp/SOSD_OTP_CancelTrans
 pub const FORMAT_CHANGED: &str = "UPSTREAM_FORMAT_CHANGED";
 pub const CHECKING_CATEGORY: &str = "comptes courants";
 pub const SAVINGS_CATEGORY: &str = "livrets et comptes d'épargne";
+/// Loans: each row is a loan and its outstanding capital, shown as a debit.
+pub const LOANS_CATEGORY: &str = "crédits";
 
 const ACTION_NEEDED_MARKERS: &[&str] = &[
     "conditions-generales",
@@ -163,7 +165,7 @@ impl NativeCic {
         if parsed.is_empty() {
             return Err(UpstreamError::new(
                 "PORTFOLIO_INCOMPLETE",
-                "No current or savings account on the page",
+                "No current, savings or loan account on the page",
             )
             .into_sidecar_error());
         }
@@ -1011,6 +1013,9 @@ pub fn account_type(category: &str, label: &str) -> &'static str {
     if category == CHECKING_CATEGORY {
         return "CHECKING";
     }
+    if category == LOANS_CATEGORY {
+        return "LOAN";
+    }
     let upper = fold_upper(label);
     for (re, kind) in SAVINGS_TYPES.iter() {
         if re.is_match(&upper) {
@@ -1059,6 +1064,8 @@ fn category_group(category: &str) -> Option<&'static str> {
         Some("CHECKING")
     } else if category == SAVINGS_CATEGORY {
         Some("SAVINGS")
+    } else if category == LOANS_CATEGORY {
+        Some("LOANS")
     } else {
         None
     }
@@ -1076,6 +1083,9 @@ pub fn categories_read(page: &str) -> Vec<&'static str> {
     }
     if found.contains(SAVINGS_CATEGORY) {
         out.push("SAVINGS");
+    }
+    if found.contains(LOANS_CATEGORY) {
+        out.push("LOANS");
     }
     out
 }
@@ -1242,6 +1252,9 @@ pub fn parse_accounts_listing(page: &str) -> Result<AccountsListing, AccountsFor
     }
     if found.contains(SAVINGS_CATEGORY) {
         categories.push("SAVINGS");
+    }
+    if found.contains(LOANS_CATEGORY) {
+        categories.push("LOANS");
     }
     Ok((accounts, skipped, categories))
 }

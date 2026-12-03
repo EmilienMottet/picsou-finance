@@ -59,6 +59,7 @@ const SUPPORTED_TYPES: &[AccountType] = &[
     AccountType::LivretJeune,
     AccountType::Pel,
     AccountType::Cel,
+    AccountType::Loan,
 ];
 const PENDING_CREDENTIALS_SECONDS: i64 = 600;
 const AUTH_RATE_LIMITED: &str =
@@ -870,12 +871,22 @@ fn prepare_accounts(fetched: Vec<AccountData>) -> Result<Vec<PreparedAccount>, S
                 "CIC returned an unsupported account type",
             ));
         };
-        let Some(balance_eur) = account.balance_eur else {
+        let Some(mut balance_eur) = account.balance_eur else {
             return Err(error(
                 SidecarErrorCode::InvalidData,
                 "CIC returned an account without balance",
             ));
         };
+        if account_type == AccountType::Loan {
+            if balance_eur > Decimal::ZERO {
+                return Err(error(
+                    SidecarErrorCode::InvalidData,
+                    "CIC returned a loan with a positive outstanding",
+                ));
+            }
+            // Picsou stores a loan positive and applies the liability sign itself.
+            balance_eur = balance_eur.abs();
+        }
         prepared.push(PreparedAccount {
             external_id,
             name: limit(account.name.as_deref(), 100, "CIC"),
@@ -888,10 +899,10 @@ fn prepare_accounts(fetched: Vec<AccountData>) -> Result<Vec<PreparedAccount>, S
 
 /// The table an account type comes from on the page.
 fn category_of(account_type: AccountType) -> &'static str {
-    if account_type == AccountType::Checking {
-        "CHECKING"
-    } else {
-        "SAVINGS"
+    match account_type {
+        AccountType::Checking => "CHECKING",
+        AccountType::Loan => "LOANS",
+        _ => "SAVINGS",
     }
 }
 
@@ -1004,10 +1015,10 @@ async fn upsert_account(
             draft.external_account_id = Some(data.external_id.clone());
             draft.provider = Some(provider.to_owned());
             draft.is_manual = false;
-            draft.color = if data.account_type == AccountType::Checking {
-                "#ec4899"
-            } else {
-                "#f59e0b"
+            draft.color = match data.account_type {
+                AccountType::Checking => "#ec4899",
+                AccountType::Loan => "#64748b",
+                _ => "#f59e0b",
             }
             .to_owned();
             draft.current_balance = data.balance_eur;

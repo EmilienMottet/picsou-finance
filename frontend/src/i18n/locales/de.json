@@ -1869,7 +1869,7 @@
       "clearSession": "Trennen",
       "noSession": "Keine aktive Sitzung",
       "sessionActive": "Sitzung aktiv",
-      "scope": "Synchronisiert Ihre Giro- und Sparkonten bei CIC oder Crédit Mutuel (Livret A, LDDS, PEL…), die die PSD2-Bankverbindung nicht liefert. Nur Salden.",
+      "scope": "Synchronisiert Ihre Girokonten, Sparkonten (Livret A, LDDS, PEL…) und Kredite bei CIC oder Crédit Mutuel, die die PSD2-Bankverbindung nicht liefert. Nur Salden und Restschuld.",
       "errors": {
         "tooManyAttempts": "Zu viele Versuche. Bitte warten Sie, bevor Sie es erneut versuchen.",
         "invalidCredentials": "Ungültige Kundennummer oder ungültiges Passwort. Prüfen Sie auch die gewählte Bank.",

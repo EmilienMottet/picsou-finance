@@ -10,8 +10,8 @@ interface CicPanelProps {
 }
 
 /**
- * CIC and Crédit Mutuel online banking: the livrets and the PEL the PSD2 connection does not
- * expose. Both banks run the same site, so the login only adds which one it is for.
+ * CIC and Crédit Mutuel online banking: the livrets, the PEL and the loans the PSD2 connection
+ * does not expose. Both banks run the same site, so the login only adds which one it is for.
  */
 export function CicPanel({ onConnected, autoReconnect, onAutoReconnectStarted }: CicPanelProps = {}) {
   const { t } = useTranslation()

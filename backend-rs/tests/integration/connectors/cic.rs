@@ -1328,3 +1328,103 @@ async fn a_credit_mutuel_sync_leaves_the_accounts_imported_from_cic_alone() {
         vec![("cic_1".into(), d("50")), ("cic_2".into(), d("10"))]
     );
 }
+
+#[tokio::test]
+async fn a_loan_is_imported_as_its_outstanding_capital_stored_positive() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts/listing",
+        listing(
+            vec![
+                account("1", "CHECKING", "10"),
+                account("3", "LOAN", "-150000.25"),
+                account("4", "LOAN", "0"),
+            ],
+            &["CHECKING", "LOANS"],
+        ),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+
+    login(&sidecar, &app, &client).await;
+
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+    let loans: Vec<(String, Decimal, String)> = picsou::db::query_as(
+        "SELECT external_account_id, current_balance, color FROM account \
+         WHERE type::text = 'LOAN' ORDER BY external_account_id",
+    )
+    .fetch_all(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        loans,
+        vec![
+            ("cic_3".into(), d("150000.25"), "#64748b".into()),
+            ("cic_4".into(), d("0"), "#64748b".into()),
+        ]
+    );
+    assert_eq!(
+        count(
+            &app,
+            "SELECT count(*) FROM balance_snapshot WHERE balance = 150000.25"
+        )
+        .await,
+        1
+    );
+}
+
+/// A loan the bank shows in credit is a page read wrong, not a debt to book.
+#[tokio::test]
+async fn a_loan_with_a_positive_outstanding_fails_the_import() {
+    let sidecar = MockServer::start().await;
+    answer(
+        &sidecar,
+        "/accounts/listing",
+        listing(
+            vec![
+                account("1", "CHECKING", "10"),
+                account("3", "LOAN", "150000.25"),
+            ],
+            &["CHECKING", "LOANS"],
+        ),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, _) = admin(&app).await;
+
+    login(&sidecar, &app, &client).await;
+
+    let current = status(&client).await;
+    assert_eq!(current["syncStatus"], "FAILED");
+    assert_eq!(current["lastSyncError"], "INVALID_DATA");
+    assert!(balances(&app).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_repaid_loan_closes_at_zero_only_when_the_loans_table_was_read() {
+    for (categories, expected) in [
+        (&["CHECKING"][..], "900"),
+        (&["CHECKING", "LOANS"][..], "0"),
+    ] {
+        let sidecar = MockServer::start().await;
+        answer(
+            &sidecar,
+            "/accounts/listing",
+            listing(vec![account("1", "CHECKING", "10")], categories),
+        )
+        .await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        insert_account(&app, member_id, "cic_3", "LOAN", "900").await;
+
+        login(&sidecar, &app, &client).await;
+
+        assert_eq!(
+            balances(&app).await,
+            vec![("cic_1".into(), d("10")), ("cic_3".into(), d(expected))],
+            "{categories:?}"
+        );
+    }
+}

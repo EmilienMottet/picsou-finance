@@ -1869,7 +1869,7 @@
       "clearSession": "Desconectar",
       "noSession": "Ninguna sesión activa",
       "sessionActive": "Sesión activa",
-      "scope": "Sincroniza tus cuentas corrientes y de ahorro de CIC o Crédit Mutuel (Livret A, LDDS, PEL…), que la conexión bancaria PSD2 no devuelve. Solo saldos.",
+      "scope": "Sincroniza tus cuentas corrientes, tus cuentas de ahorro (Livret A, LDDS, PEL…) y tus préstamos de CIC o Crédit Mutuel, que la conexión bancaria PSD2 no devuelve. Solo saldos y capital pendiente.",
       "errors": {
         "tooManyAttempts": "Demasiados intentos. Espera antes de volver a intentarlo.",
         "invalidCredentials": "Número de cliente o contraseña no válidos. Comprueba también el banco elegido.",

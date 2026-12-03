@@ -7,7 +7,7 @@
 PSD2 (Enable Banking) only returns a CIC customer's current account; the savings accounts — Livret A,
 LDDS, PEL… — never reach Picsou. The `cic-auth` sidecar reads them from the customer site
 (`www.cic.fr`) the way a browser does, and Picsou imports each current and savings account with its
-balance.
+balance, and each loan with its outstanding capital (see Loans).
 
 ## How it works
 
@@ -100,7 +100,7 @@ balance.
   per account row, including when only a title remains. A missing row end cannot merge two accounts
   into one. Header and action rows without account or balance markers
   are skipped. A complete checking-only page remains valid.
-  `/accounts/listing` returns the accounts and `categoriesRead` (`CHECKING` / `SAVINGS`),
+  `/accounts/listing` returns the accounts and `categoriesRead` (`CHECKING` / `SAVINGS` / `LOANS`),
   distinguishing a present empty table from a missing category. This evidence is returned only
   after parsing succeeds. Both account endpoints collect categories during account validation,
   preprocessing the full page once instead of parsing it again for category discovery.
@@ -112,7 +112,7 @@ balance.
   `/auth/initiate` and `/auth/reconnect` share 5 password checks per IP per 15 min; `/auth/complete`
   has its own 10, so retyped SMS codes do not use them up. An account a complete fetch no longer
   lists is closed at zero (balance 0, zero snapshot), not soft-deleted, so it can come back; only
-  when the table of its category (current or savings) was read. `/accounts/listing` answers
+  when the table of its category (current, savings or loans) was read. `/accounts/listing` answers
   `{accounts, categoriesRead}`, `categoriesRead` naming the in-scope tables the page carried, an
   empty one included: closing the last livret leaves an empty savings table and closes the account,
   while a table missing from the page leaves its accounts as they were. Page validation completes
@@ -128,6 +128,26 @@ balance.
   since axum drops a handler whose client left. A
   completion lost without an answer (network error, 502/504) keeps the waiting card and polls the
   session status for up to 150 s instead of reporting a failure.
+
+## Loans
+
+The accounts page lists loans in a third table, "Crédits". Each row has the markup of an account
+row (title, number, amount) without the holder, and shows the outstanding capital as a debit
+(`ei_sdsf_montant neg`).
+
+- **Sidecar**: a "Crédits" row is a `LOAN` account whose `balanceEur` is the amount as shown,
+  negative. `categoriesRead` gains `LOANS`. The completeness checks of the other tables apply: a
+  loan row without its number or its capital fails the page. Before this, the table was an
+  unrecognized category with balances, so the whole page failed with `UPSTREAM_FORMAT_CHANGED`
+  for any customer with a loan.
+- **Backend**: `LOAN` joins the supported types. Picsou stores a loan positive and applies the
+  liability sign itself, so the outstanding capital is stored negated; a loan shown in credit is
+  refused whole with `INVALID_DATA`, as BNP Paribas and BPCE do. A loan the page no longer lists
+  closes at zero only when the "Crédits" table was read.
+- **Balance only**: no `Debt` row is written. The loan's own page carries the borrowed amount,
+  the rate and the end date; reading it is left to a later change.
+- **Observed live** on Crédit Mutuel (2026-12-03): amortising loans. Not yet observed: a
+  revolving credit, a loan in deferral, CIC's own page.
 
 ## Crédit Mutuel
 
