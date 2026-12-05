@@ -617,6 +617,7 @@ impl SyncStrategy for Strategy {
     /// A rejected password must not be replayed by every scheduled sync: the site may lock it.
     async fn on_failure(
         &self,
+        _state: &AppState,
         _conn: &mut DbHandle<'_>,
         session: &mut SidecarSession,
         code: SidecarErrorCode,

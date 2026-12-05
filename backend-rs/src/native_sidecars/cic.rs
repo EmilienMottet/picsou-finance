@@ -42,6 +42,9 @@ pub const DEFAULT_CANCEL_PATH: &str = "/fr/banque/async/otp/SOSD_OTP_CancelTrans
 pub const FORMAT_CHANGED: &str = "UPSTREAM_FORMAT_CHANGED";
 pub const CHECKING_CATEGORY: &str = "comptes courants";
 pub const SAVINGS_CATEGORY: &str = "livrets et comptes d'épargne";
+/// Loans. The table is recognized and left out: its rows are not accounts this connector
+/// imports, and their balances are not a reason to refuse the page.
+pub const LOANS_CATEGORY: &str = "crédits";
 
 const ACTION_NEEDED_MARKERS: &[&str] = &[
     "conditions-generales",
@@ -1156,6 +1159,10 @@ pub fn parse_accounts_listing(page: &str) -> Result<AccountsListing, AccountsFor
     for table in tables {
         let body = &table["body"];
         let category = category_of_table(body);
+        if category == LOANS_CATEGORY {
+            skipped.push(category);
+            continue;
+        }
         let supported = category_group(&category).is_some();
         if supported {
             found.insert(category.clone());

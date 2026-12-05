@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from accounts_parser import AccountsFormatError, account_type, categories_read, parse_accounts, parse_accounts_listing, parse_amount
 from accounts_parser import _BALANCE_RE, _has_balance
-from fixtures import ACCOUNTS_PAGE, account_row, accounts_table
+from fixtures import ACCOUNTS_PAGE, account_row, accounts_table, loan_row
 
 
 class AmountTest(unittest.TestCase):
@@ -309,6 +309,32 @@ class PageTest(unittest.TestCase):
 
         self.assertEqual(len(accounts), 4)
         self.assertEqual(skipped, ["autres contrats liés"])
+
+    def test_the_loans_table_is_recognized_and_left_out(self):
+        loans = accounts_table(
+            "Cr&#233;dits",
+            loan_row(0, "PRET IMMOBILIER", "10000 000123456 05", "-150&nbsp;000,25 EUR")
+            + loan_row(1, "Prêt Travaux", "10000 000123456 06", "-1&nbsp;200,00 EUR"),
+        )
+        page = ACCOUNTS_PAGE.replace("</form>", loans + "</form>")
+
+        accounts, skipped, categories = parse_accounts_listing(page)
+
+        self.assertEqual(len(accounts), 4)
+        self.assertNotIn("1000000012345605", [a["id"] for a in accounts])
+        self.assertEqual(skipped, ["autres contrats liés", "crédits"])
+        self.assertEqual(categories, ["CHECKING", "SAVINGS"])
+
+    def test_another_unknown_table_with_a_balance_still_fails_beside_the_loans_table(self):
+        loans = accounts_table("Cr&#233;dits", loan_row(0, "PRET IMMOBILIER", "10000 000123456 05", "-1,00 EUR"))
+        unknown = accounts_table("Nouveaux comptes", account_row(9, "COMPTE NEUF", "10000 000123456 09", "+1,00 EUR"))
+        page = ACCOUNTS_PAGE.replace("</form>", loans + unknown + "</form>")
+
+        with self.assertRaises(AccountsFormatError) as error:
+            parse_accounts_listing(page)
+
+        self.assertEqual(error.exception.code, "UPSTREAM_FORMAT_CHANGED")
+        self.assertIn("nouveaux comptes", str(error.exception))
 
     def test_an_unknown_category_with_account_data_fails_the_whole_page(self):
         page = ACCOUNTS_PAGE.replace("Livrets et comptes d&#39;épargne", "Nouveaux comptes")

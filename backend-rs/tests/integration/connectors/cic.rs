@@ -236,6 +236,11 @@ async fn every_invalid_listing_is_refused_whole() {
             "INVALID_DATA",
         ),
         (
+            // The term that starts a Crédit Mutuel id is not a CIC account's to carry.
+            listing(vec![account("cic_cm_1", "CHECKING", "1")], &["CHECKING"]),
+            "INVALID_DATA",
+        ),
+        (
             listing(
                 vec![
                     json!({ "externalId": " ", "type": "CHECKING", "balanceEur": n("1"),
@@ -540,6 +545,11 @@ async fn a_rejected_stored_password_is_forgotten_so_it_is_not_replayed_daily() {
     assert!(session.encrypted_credentials.is_none());
     assert!(!session.active);
     assert_eq!(status(&client).await["canReconnect"], false);
+    // A CIC session keeps its cookies, as before: the next login replays the remembered device.
+    assert_eq!(
+        app.state.crypto.decrypt(&session.session_state).unwrap(),
+        "state-1"
+    );
 }
 
 #[tokio::test]
@@ -1088,8 +1098,8 @@ async fn a_credit_mutuel_login_names_its_site_to_the_sidecar_and_its_accounts_af
     assert_eq!(
         providers(&app).await,
         vec![
-            ("cic_1001".into(), "Crédit Mutuel".into()),
-            ("cic_2002".into(), "Crédit Mutuel".into()),
+            ("cic_cm_1001".into(), "Crédit Mutuel".into()),
+            ("cic_cm_2002".into(), "Crédit Mutuel".into()),
         ]
     );
     assert_eq!(
@@ -1325,6 +1335,148 @@ async fn a_credit_mutuel_sync_leaves_the_accounts_imported_from_cic_alone() {
     assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
     assert_eq!(
         balances(&app).await,
-        vec![("cic_1".into(), d("50")), ("cic_2".into(), d("10"))]
+        vec![("cic_1".into(), d("50")), ("cic_cm_2".into(), d("10"))]
     );
+}
+
+/// The two banks number their accounts independently: the same number at both is two accounts.
+#[tokio::test]
+async fn a_credit_mutuel_account_never_matches_a_cic_account_with_the_same_number() {
+    let sidecar = MockServer::start().await;
+    answer_credit_mutuel(
+        &sidecar,
+        "/accounts/listing",
+        json!({ "sessionState": "state-1" }),
+        listing(
+            vec![account("cic_2", "LIVRET_A", "10")],
+            &["CHECKING", "SAVINGS"],
+        ),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    insert_account(&app, member_id, "cic_2", "LIVRET_A", "50").await;
+    store_credentials(
+        &app,
+        member_id,
+        "state-1",
+        json!({ "login": LOGIN, "password": "secret", "bank": CREDIT_MUTUEL }),
+    )
+    .await;
+
+    assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+    settle(&app).await;
+
+    assert_eq!(status(&client).await["syncStatus"], "SUCCESS");
+    assert_eq!(
+        balances(&app).await,
+        vec![("cic_2".into(), d("50")), ("cic_cm_2".into(), d("10"))]
+    );
+    assert_eq!(
+        providers(&app).await,
+        vec![
+            ("cic_2".into(), "CIC".into()),
+            ("cic_cm_2".into(), "Crédit Mutuel".into()),
+        ]
+    );
+}
+
+/// An unlisted account closes only at the site it was read from, whatever its provider says:
+/// the provider is a label the member can edit.
+#[tokio::test]
+async fn a_sync_only_closes_the_unlisted_accounts_of_its_own_site() {
+    for (bank, kept, closed) in [
+        (None, "cic_cm_7", "cic_7"),
+        (Some(CREDIT_MUTUEL), "cic_7", "cic_cm_7"),
+    ] {
+        let sidecar = MockServer::start().await;
+        answer(
+            &sidecar,
+            "/accounts/listing",
+            listing(
+                vec![account("1", "LIVRET_A", "10")],
+                &["CHECKING", "SAVINGS"],
+            ),
+        )
+        .await;
+        let app = app_with_sidecar(URL, &sidecar).await;
+        let (client, member_id) = admin(&app).await;
+        insert_account(&app, member_id, "cic_7", "LIVRET_A", "50").await;
+        insert_account(&app, member_id, "cic_cm_7", "LIVRET_A", "70").await;
+        let mut credentials = json!({ "login": LOGIN, "password": "secret" });
+        if let Some(bank) = bank {
+            credentials["bank"] = json!(bank);
+            picsou::db::query("UPDATE account SET provider = 'Crédit Mutuel'")
+                .execute(&app.state.db)
+                .await
+                .unwrap();
+        }
+        store_credentials(&app, member_id, "state-1", credentials).await;
+
+        assert_eq!(client.post("/api/cic/sync").send().await.status, 202);
+        settle(&app).await;
+
+        assert_eq!(status(&client).await["syncStatus"], "SUCCESS", "{bank:?}");
+        let after = balances(&app).await;
+        let balance_of = |id: &str| {
+            after
+                .iter()
+                .find(|(external_id, _)| external_id == id)
+                .map(|(_, balance)| *balance)
+        };
+        assert!(balance_of(kept).is_some_and(|b| !b.is_zero()), "{bank:?}");
+        assert_eq!(balance_of(closed), Some(d("0")), "{bank:?}");
+    }
+}
+
+/// The site of a session is read from its credentials. When the bank rejects them they are
+/// forgotten, and the session of a Crédit Mutuel login with them: read as a CIC one, its cookies
+/// would be replayed by the next CIC login.
+#[tokio::test]
+async fn a_rejected_credit_mutuel_password_also_forgets_the_session_it_was_stored_with() {
+    let sidecar = MockServer::start().await;
+    fail(
+        &sidecar,
+        "/accounts/listing",
+        401,
+        json!({ "detail": "INVALID_CREDENTIALS" }),
+    )
+    .await;
+    answer(
+        &sidecar,
+        "/initiate",
+        json!({ "processId": "p-1", "mfaRequired": true, "mfaType": "APP_PUSH" }),
+    )
+    .await;
+    let app = app_with_sidecar(URL, &sidecar).await;
+    let (client, member_id) = admin(&app).await;
+    store_credentials(
+        &app,
+        member_id,
+        "state-cm",
+        json!({ "login": LOGIN, "password": "secret", "bank": CREDIT_MUTUEL }),
+    )
+    .await;
+
+    client.post("/api/cic/sync").send().await;
+    settle(&app).await;
+
+    let session = session_of(&app, BANK, member_id).await.unwrap();
+    assert!(session.encrypted_credentials.is_none());
+    assert!(!session.active);
+    assert_ne!(
+        app.state.crypto.decrypt(&session.session_state).unwrap(),
+        "state-cm"
+    );
+
+    // The row now reads as a CIC one: a CIC login must not send what Crédit Mutuel left there.
+    let initiated = client
+        .post("/api/cic/auth/initiate")
+        .json(&json!({ "login": LOGIN, "password": "secret" }))
+        .send()
+        .await;
+    assert_eq!(initiated.status, 200, "{}", initiated.text());
+    let requests = sidecar.received_requests().await.expect("recorded");
+    let login: Value = serde_json::from_slice(&requests.last().unwrap().body).unwrap();
+    assert_eq!(login, json!({ "login": LOGIN, "password": "secret" }));
 }

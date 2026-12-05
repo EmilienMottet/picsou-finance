@@ -49,6 +49,10 @@ use crate::routes::Routes;
 
 const BANK: SidecarBank = SidecarBank::Cic;
 const EXTERNAL_ID_PREFIX: &str = "cic_";
+/// Crédit Mutuel adds its own term to the connector's prefix: see `Site::external_id_prefix`.
+const CREDIT_MUTUEL_ID_PREFIX: &str = "cic_cm_";
+/// A cookie jar with no cookie: what a session state that must never be replayed becomes.
+const EMPTY_SESSION_STATE: &str = "[]";
 /// What the sidecar may return; anything else is refused, not stored.
 const SUPPORTED_TYPES: &[AccountType] = &[
     AccountType::Checking,
@@ -118,6 +122,28 @@ impl Site {
         match self {
             Self::Cic => providers::CIC,
             Self::CreditMutuel => providers::CREDIT_MUTUEL,
+        }
+    }
+
+    /// What the external id of every account read from the site starts with. The two banks
+    /// number their accounts independently, so an account of one must never match an account
+    /// stored for the other: Crédit Mutuel has its own term after the connector's prefix, which
+    /// no CIC id can carry (the rest of a CIC id is digits).
+    fn external_id_prefix(self) -> &'static str {
+        match self {
+            Self::Cic => EXTERNAL_ID_PREFIX,
+            Self::CreditMutuel => CREDIT_MUTUEL_ID_PREFIX,
+        }
+    }
+
+    /// Whether an imported account was read from this site.
+    fn owns(self, external_id: &str) -> bool {
+        match self {
+            Self::Cic => {
+                external_id.starts_with(EXTERNAL_ID_PREFIX)
+                    && !external_id.starts_with(CREDIT_MUTUEL_ID_PREFIX)
+            }
+            Self::CreditMutuel => external_id.starts_with(CREDIT_MUTUEL_ID_PREFIX),
         }
     }
 
@@ -548,7 +574,8 @@ fn require_generation(state: &AppState, member_id: i64, generation: u64) -> Resu
 }
 
 /// The stored session, even an expired one: only its remembered-device cookie is reused. A
-/// session of the other site is not replayed: its cookies mean nothing there.
+/// session of the other site is not replayed: its cookies mean nothing there. Neither is a
+/// session forgotten with its rejected credentials (`on_failure`): it no longer names its site.
 async fn previous_plain_state(state: &AppState, member_id: i64, site: Site) -> Option<String> {
     let stored = session::find(&state.db, BANK, member_id)
         .await
@@ -556,6 +583,7 @@ async fn previous_plain_state(state: &AppState, member_id: i64, site: Site) -> O
         .flatten()
         .filter(|stored| Site::of_session(state, stored) == Some(site))?;
     match state.crypto.decrypt(&stored.session_state) {
+        Ok(plain) if plain == EMPTY_SESSION_STATE => None,
         Ok(plain) => Some(plain),
         Err(_) => {
             tracing::info!("Could not reuse the previous CIC session (member={member_id})");
@@ -819,11 +847,11 @@ pub struct PreparedAccount {
 pub struct Fetched {
     accounts: Vec<PreparedAccount>,
     categories_read: Option<HashSet<String>>,
-    /// The site's name, stamped on account.provider.
-    provider: &'static str,
+    /// The site the accounts were read from: it names their provider and starts their ids.
+    site: Site,
 }
 
-fn stable_external_id(raw: Option<&str>) -> Result<String, SyncError> {
+fn stable_external_id(raw: Option<&str>, site: Site) -> Result<String, SyncError> {
     let invalid = || {
         error(
             SidecarErrorCode::InvalidData,
@@ -831,19 +859,21 @@ fn stable_external_id(raw: Option<&str>) -> Result<String, SyncError> {
         )
     };
     let cleaned = clean(raw).ok_or_else(invalid)?;
-    let external_id = if cleaned.starts_with(EXTERNAL_ID_PREFIX) {
-        cleaned
-    } else {
-        format!("{EXTERNAL_ID_PREFIX}{cleaned}")
-    };
-    if external_id.encode_utf16().count() > 100 {
+    // The sidecar names an account `cic_<number>` at either site, an older one by its number.
+    let number = cleaned.strip_prefix(EXTERNAL_ID_PREFIX).unwrap_or(&cleaned);
+    let external_id = format!("{}{number}", site.external_id_prefix());
+    // Only this site's accounts: a CIC id never carries the term of a Crédit Mutuel one.
+    if !site.owns(&external_id) || external_id.encode_utf16().count() > 100 {
         return Err(invalid());
     }
     Ok(external_id)
 }
 
 /// A partial read is refused whole rather than merged.
-fn prepare_accounts(fetched: Vec<AccountData>) -> Result<Vec<PreparedAccount>, SyncError> {
+fn prepare_accounts(
+    fetched: Vec<AccountData>,
+    site: Site,
+) -> Result<Vec<PreparedAccount>, SyncError> {
     if fetched.is_empty() {
         return Err(error(SidecarErrorCode::PortfolioIncomplete, NO_ACCOUNT));
     }
@@ -856,7 +886,7 @@ fn prepare_accounts(fetched: Vec<AccountData>) -> Result<Vec<PreparedAccount>, S
                 "CIC returned an incomplete account list",
             ));
         }
-        let external_id = stable_external_id(account.external_id.as_deref())?;
+        let external_id = stable_external_id(account.external_id.as_deref(), site)?;
         if !external_ids.insert(external_id.clone()) {
             return Err(error(
                 SidecarErrorCode::InvalidData,
@@ -913,9 +943,9 @@ impl SyncStrategy for Strategy {
             Err(e) => return Err(e),
         };
         Ok(Fetched {
-            accounts: prepare_accounts(listing.accounts)?,
+            accounts: prepare_accounts(listing.accounts, site)?,
             categories_read: listing.categories_read,
-            provider: site.provider(),
+            site,
         })
     }
 
@@ -934,16 +964,20 @@ impl SyncStrategy for Strategy {
         {
             return Err(AppError::NotFound("Family member not found".to_owned()).into());
         }
-        let imported =
-            accounts::find_all_by_member_and_provider(&mut *conn, job.member_id, fetched.provider)
-                .await?;
+        let imported = accounts::find_all_by_member_and_provider(
+            &mut *conn,
+            job.member_id,
+            fetched.site.provider(),
+        )
+        .await?;
         let ctx = SnapshotContext {
             prices: &*state.ledger.prices,
             today: state.clock.today(),
             now: state.clock.now(),
         };
         for data in &fetched.accounts {
-            upsert_account(conn, &ctx, data, fetched.provider, job.member_id, synced_at).await?;
+            let provider = fetched.site.provider();
+            upsert_account(conn, &ctx, data, provider, job.member_id, synced_at).await?;
         }
         close_unlisted_accounts(conn, &ctx, fetched, &imported, job.member_id, synced_at).await
     }
@@ -954,12 +988,18 @@ impl SyncStrategy for Strategy {
 
     async fn on_failure(
         &self,
+        state: &AppState,
         _conn: &mut DbHandle<'_>,
         session: &mut SidecarSession,
         code: SidecarErrorCode,
     ) -> JobResult<()> {
         // A rejected password must not be replayed by every scheduled sync.
         if code == SidecarErrorCode::InvalidCredentials {
+            // The site is read from the credentials: without them a Crédit Mutuel session would
+            // read as a CIC one, and a later CIC login would replay its cookies. They go too.
+            if Site::of_session(state, session) != Some(Site::Cic) {
+                session.session_state = state.crypto.encrypt(EMPTY_SESSION_STATE)?;
+            }
             session.encrypted_credentials = None;
         }
         Ok(())
@@ -1046,7 +1086,7 @@ async fn close_unlisted_accounts(
         let Some(external_id) = account.external_account_id.as_deref() else {
             continue;
         };
-        if !external_id.starts_with(EXTERNAL_ID_PREFIX) || listed.contains(external_id) {
+        if !fetched.site.owns(external_id) || listed.contains(external_id) {
             continue;
         }
         if !categories_read.contains(category_of(account.account_type)) {

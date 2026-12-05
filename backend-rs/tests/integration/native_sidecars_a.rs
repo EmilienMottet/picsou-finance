@@ -1856,6 +1856,68 @@ fn cic_accounts_parser_matches_python_security_and_edge_cases() {
     assert!(!err.message.contains(&"c".repeat(61)));
 }
 
+/// A loan row as the site renders it: no holder, the outstanding capital in the debit column.
+fn cic_loan_row(index: usize, title: &str, number: &str, amount: &str) -> String {
+    format!(
+        r#"
+<tr>
+<td colspan="1" class="_c1 decal1 _c1"><a href="https://www.cic.fr/fr/banque/ConsultationCreditAmo.aspx?webid=0b{index}" target="_self">
+<span><span class="_c1 ei_sdsf_title _c1">{title}</span> <span class="_c1 nowrap doux _c1">{number}</span> </span></a> </td>
+<td class="d nowrap ei_sdsf_solde"><span class="ei_sdsf_montant neg">{amount}</span></td><td class="d nowrap "></td>
+</tr>"#
+    )
+}
+
+/// The standard page with a "Crédits" table of two loans after its other tables.
+fn cic_accounts_page_with_loans() -> String {
+    let loans = cic_accounts_table(
+        "Cr&#233;dits",
+        &format!(
+            "{}{}",
+            cic_loan_row(
+                0,
+                "PRET IMMOBILIER",
+                "10000 000123456 05",
+                "-150&nbsp;000,25 EUR"
+            ),
+            cic_loan_row(
+                1,
+                "Prêt Travaux",
+                "10000 000123456 06",
+                "-1&nbsp;200,00 EUR"
+            ),
+        ),
+    );
+    cic_accounts_page().replace("</form>", &format!("{loans}</form>"))
+}
+
+#[test]
+fn the_loans_table_is_recognized_and_left_out() {
+    let page = cic_accounts_page_with_loans();
+
+    let (accounts, skipped, categories) = cic::parse_accounts_listing(&page).unwrap();
+
+    assert_eq!(accounts.len(), 4);
+    assert!(accounts.iter().all(|a| a.id != "1000000012345605"));
+    assert_eq!(skipped, vec!["autres contrats liés", "crédits"]);
+    assert_eq!(categories, vec!["CHECKING", "SAVINGS"]);
+    assert_eq!(cic::categories_read(&page), vec!["CHECKING", "SAVINGS"]);
+}
+
+#[test]
+fn another_unknown_table_with_a_balance_still_fails_beside_the_loans_table() {
+    let unknown = cic_accounts_table(
+        "Nouveaux comptes",
+        &cic_account_row(9, "COMPTE NEUF", "10000 000123456 09", "+1,00 EUR"),
+    );
+    let page = cic_accounts_page_with_loans().replace("</form>", &format!("{unknown}</form>"));
+
+    let err = cic::parse_accounts_listing(&page).unwrap_err();
+
+    assert_eq!(err.code, cic::FORMAT_CHANGED);
+    assert!(err.message.contains("nouveaux comptes"), "{}", err.message);
+}
+
 struct CicFakeBank {
     second_factor: &'static str,
     authority_notice: AtomicUsize,

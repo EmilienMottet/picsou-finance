@@ -1,6 +1,6 @@
 # Feature: CIC and Crédit Mutuel online-banking sync (livrets)
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-05
 
 ## Context
 
@@ -25,8 +25,11 @@ balance.
   captioned "Liste des comptes liés à la catégorie : …". "Comptes courants" rows are `CHECKING`;
   "Livrets et comptes d'épargne" rows are typed from their label (Livret A, LDDS, LEP, Livret Jeune,
   PEL, CEL, else `SAVINGS`). Product labels ignore accents and typographic apostrophes. Category
-  names accept straight and typographic apostrophes. Tables
-  outside these categories are skipped only when their rows contain no account-number markers
+  names accept straight and typographic apostrophes. The "Crédits" table (loans) is recognized
+  and left out: its rows are not imported, and their balances no longer fail the page, so the
+  current and savings accounts of a customer with a loan are imported (same rule in the Python
+  sidecar). Any other table
+  outside these categories is skipped only when its rows contain no account-number markers
   or balance data. A product title alone, such as "Vos contrats et nos offres", can be a
   contract or offer link without a balance, including when accompanied by an empty `ei_sdsf_solde` cell.
   An actual `doux` account-number
@@ -144,7 +147,9 @@ login says which site it is for.
   only ever go back to the site they were typed for; credentials naming another site are
   unreadable: nothing is sent, and a sync of that session fails with `SESSION_EXPIRED`. A session
   without stored credentials reads as CIC. A login at one site does not replay the session stored
-  for the other.
+  for the other. When the bank rejects the stored credentials they are forgotten, as before; for
+  a Crédit Mutuel login the stored session is forgotten with them, since without them it would
+  read as a CIC one (a CIC session keeps its cookies, as before).
 - **Sidecar**: every body the backend sends for a Crédit Mutuel login carries
   `bank: "CREDIT_MUTUEL"` (`/initiate`, `/complete`, `/accounts/listing`). A CIC body carries no
   `bank`, so it is what it was. The in-process connector (`native_sidecars/cic.rs`) keeps one
@@ -152,11 +157,17 @@ login says which site it is for.
   cannot be completed at the other. `CREDIT_MUTUEL_BASE_URL` overrides the host, for tests.
 - **In-process connector only**: the deprecated Python `cic-auth` container refuses the unknown
   `bank` field, so a Crédit Mutuel login needs `APP_NATIVE_SIDECARS=true` or
-  `CIC_AUTH_URL=native://cic-auth`. Without it the login fails with `UPSTREAM_UNAVAILABLE`.
+  `CIC_AUTH_URL=native://cic-auth`. Without it the login fails with `UPSTREAM_UNAVAILABLE`. An
+  explicit `CIC_AUTH_URL` pointing to the Python container wins over `APP_NATIVE_SIDECARS=true`:
+  remove it, or set it to `native://cic-auth`.
 - **Accounts**: a `LIVRET BLEU`, the name Crédit Mutuel gives its Livret A, is typed `LIVRET_A`.
   `account.provider` is `Crédit Mutuel`, which also names the connection
-  (`connectionLabel`); the external id keeps the connector's `cic_` prefix. A sync only closes unlisted accounts of its own site: accounts imported from the
-  other site by an earlier connection are left as they were.
+  (`connectionLabel`). The external id is `cic_cm_<number>`: the connector's `cic_` prefix, then a
+  term of its own, because the two banks number their accounts independently and a CIC id is
+  `cic_<number>`. An account read at one site therefore never matches an account stored for the
+  other, even with the same number. A sync only closes unlisted accounts of its own site, told
+  by that id: accounts imported from the other site by an earlier connection are left as they
+  were.
 - **Going back to an older version**: a version that predates this ignores the stored `bank` and
   would replay Crédit Mutuel credentials at `www.cic.fr` on its next unattended re-login. A member
   connected to Crédit Mutuel disconnects before the downgrade.

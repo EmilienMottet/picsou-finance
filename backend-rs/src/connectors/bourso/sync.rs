@@ -268,6 +268,7 @@ impl SyncStrategy for Strategy {
 
     async fn on_failure(
         &self,
+        _state: &AppState,
         _conn: &mut DbHandle<'_>,
         session: &mut SidecarSession,
         code: SidecarErrorCode,

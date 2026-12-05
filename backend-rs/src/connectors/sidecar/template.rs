@@ -81,6 +81,7 @@ pub trait SyncStrategy: Send + Sync + 'static {
     /// Runs before a failure is recorded on the session, inside the same transaction.
     async fn on_failure(
         &self,
+        _state: &AppState,
         _conn: &mut DbHandle<'_>,
         _session: &mut SidecarSession,
         _code: SidecarErrorCode,
@@ -632,7 +633,7 @@ impl<S: SyncStrategy> SyncTemplate<S> {
                 return Ok(());
             }
             self.strategy
-                .on_failure(&mut tx.as_handle(), &mut current, code)
+                .on_failure(state, &mut tx.as_handle(), &mut current, code)
                 .await?;
             let now = state.clock.now();
             current.mark_failed(code, now)?;
