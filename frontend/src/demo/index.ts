@@ -242,6 +242,8 @@ handlers.set(key('GET', '/accounts/:id/holdings/:ticker/classification'), (_conf
     wealthTier: saved?.wealthTier ?? null,
     sectorKey: saved?.sectorKey ?? null,
     countryKey: saved?.countryKey ?? null,
+    sectorWeights: saved?.sectorWeights ?? null,
+    countryWeights: saved?.countryWeights ?? null,
     inferredSectorKey: ticker.toUpperCase() === 'MC.PA' ? 'consumer_cyclical' : null,
     inferredCountryKey: null,
     profileLooked: ticker.toUpperCase() !== 'FCPE-DEMO',
@@ -253,8 +255,16 @@ handlers.set(key('PUT', '/accounts/:id/holdings/:ticker/classification'), (confi
     wealthTier: body.wealthTier ?? null,
     sectorKey: body.sectorKey ?? null,
     countryKey: body.countryKey ?? null,
+    sectorWeights: body.sectorWeights ?? null,
+    countryWeights: body.countryWeights ?? null,
   }
-  if (!next.wealthTier && !next.sectorKey && !next.countryKey) {
+  if (
+    !next.wealthTier &&
+    !next.sectorKey &&
+    !next.countryKey &&
+    !next.sectorWeights?.length &&
+    !next.countryWeights?.length
+  ) {
     demoClassifications.delete(ticker.toUpperCase())
   } else {
     demoClassifications.set(ticker.toUpperCase(), next)

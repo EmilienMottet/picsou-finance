@@ -518,7 +518,14 @@
       "refreshQueued": "Lookup started for {{count}} securities. Check back in a minute.",
       "refreshAlready": "A lookup is already running.",
       "editAria": "Classify {{ticker}}",
-      "andMore": "and {{count}} more."
+      "andMore": "and {{count}} more.",
+      "detailed": "Detailed breakdown",
+      "weightKey": "{{axis}}, line {{index}}",
+      "weightPercent": "Share in percent: {{name}}",
+      "removeWeight": "Remove {{name}}",
+      "addWeight": "Add a line",
+      "weightsOver": "The total exceeds 100%.",
+      "weightFlawed": "A share must be above 0, with at most three decimals."
     },
     "drilldown": {
       "holdingCount_one": "across {{count}} holding",

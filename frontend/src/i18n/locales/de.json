@@ -505,7 +505,14 @@
       "refreshQueued": "Abfrage für {{count}} Wertpapiere gestartet. Schauen Sie in einer Minute wieder vorbei.",
       "refreshAlready": "Eine Abfrage läuft bereits.",
       "editAria": "{{ticker}} einordnen",
-      "andMore": "und {{count}} weitere."
+      "andMore": "und {{count}} weitere.",
+      "detailed": "Detaillierte Aufteilung",
+      "weightKey": "{{axis}}, Zeile {{index}}",
+      "weightPercent": "Anteil in Prozent: {{name}}",
+      "removeWeight": "{{name}} entfernen",
+      "addWeight": "Zeile hinzufügen",
+      "weightsOver": "Die Summe übersteigt 100 %.",
+      "weightFlawed": "Ein Anteil muss über 0 liegen und darf höchstens drei Nachkommastellen haben."
     },
     "drilldown": {
       "holdingCount_one": "aus {{count}} Position",

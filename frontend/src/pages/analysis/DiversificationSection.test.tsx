@@ -484,6 +484,40 @@ describe('DiversificationSection', () => {
     expect(updated.classifiedValueEur).toBe(140000)
   })
 
+  it('spreads demo weights across their keys and counts the rest as other', () => {
+    const overrides = new Map([
+      [
+        'FCPE-DEMO',
+        {
+          wealthTier: null,
+          sectorKey: null,
+          countryKey: null,
+          sectorWeights: [
+            { key: 'technology', percent: 25 },
+            { key: 'healthcare', percent: 15 },
+          ],
+        },
+      ],
+    ])
+    const updated = applyDemoClassifications(mockDiversification, overrides)
+    const before = (label: string) =>
+      mockDiversification.sectors.slices.find((slice) => slice.label === label)?.valueEur ?? 0
+    const after = (label: string) =>
+      updated.sectors.slices.find((slice) => slice.label === label)?.valueEur
+
+    // 8 200 EUR of fund: a quarter in technology, 15 % in healthcare, the other 60 % in "other".
+    expect(after('technology')).toBe(before('technology') + 2050)
+    expect(after('healthcare')).toBe(before('healthcare') + 1230)
+    expect(after('other')).toBe(before('other') + 4920)
+    expect(updated.sectors.unclassified?.some((item) => item.ticker === 'FCPE-DEMO')).toBe(false)
+    // The axis left alone still lists the line.
+    expect(updated.countries.unclassified?.some((item) => item.ticker === 'FCPE-DEMO')).toBe(true)
+    expect(updated.unclassified.find((line) => line.ticker === 'FCPE-DEMO')).toMatchObject({
+      sectorMissing: false,
+      countryMissing: true,
+    })
+  })
+
   it('opens directly on the chosen dimension from a per-axis unclassified badge', () => {
     render(
       <DiversificationSection

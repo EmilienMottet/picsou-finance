@@ -518,7 +518,14 @@
       "refreshQueued": "Recherche lancée sur {{count}} titres. Revenez dans une minute.",
       "refreshAlready": "Une recherche est déjà en cours.",
       "editAria": "Classer {{ticker}}",
-      "andMore": "et {{count}} autre(s)."
+      "andMore": "et {{count}} autre(s).",
+      "detailed": "Répartition détaillée",
+      "weightKey": "{{axis}}, ligne {{index}}",
+      "weightPercent": "Part en pourcentage : {{name}}",
+      "removeWeight": "Retirer {{name}}",
+      "addWeight": "Ajouter une ligne",
+      "weightsOver": "Le total dépasse 100 %.",
+      "weightFlawed": "Une part doit être supérieure à 0, avec trois décimales au plus."
     },
     "drilldown": {
       "holdingCount_one": "sur {{count}} ligne",

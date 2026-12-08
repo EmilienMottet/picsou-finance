@@ -240,6 +240,15 @@ remainder, the sum is at most 100, and an axis holds at most 30 entries. A weigh
 taxonomy key as the look-through spells them (lower-case letters, digits, underscores): the
 single `sector_key` is free text, but here "Other" would pass for a sector and count in the score.
 
+In the editor, the sector and region selects each offer "Detailed breakdown" after their keys.
+It opens a first line (key, percent, remove), with an "Add a line" button and the total. The
+part the lines leave is shown as a read-only "Others" line, because that is what the breakdown
+does with it. A line left without a percent is not sent, and a key is offered once per axis.
+The save is disabled while the lines are not a composition: none carries a share, one holds
+something that is not a share (not above 0, or more than three decimals, as the API refuses
+them), or the total passes 100. Saving them would clear the axis without saying so. The last two
+cases say why, under the lines; nothing shows while the lines are fine.
+
 ### Key files
 
 - `EquityProfileProvider.java` — the port, and `EquityProfile.java`
@@ -259,7 +268,7 @@ single `sector_key` is free text, but here "Other" would pass for a sector and c
 - `frontend/src/lib/treemap.ts` — the layout, shared with the account distribution chart
 - `frontend/src/pages/analysis/BreakdownChart.tsx`, `SliceContributors.tsx`
 - `frontend/src/pages/analysis/DiversificationSection.tsx`, `UnclassifiedBreakdownDialog.tsx`, `unclassified.ts`, `frontend/src/lib/chart-palette.ts`
-- `frontend/src/pages/analysis/HoldingClassificationModal.tsx` — the editor, shared by both entry points
+- `frontend/src/pages/analysis/HoldingClassificationModal.tsx` — the editor, shared by both entry points, and its `WeightsEditor`
 
 ### Flow
 
@@ -346,7 +355,11 @@ PUT /api/accounts/{id}/holdings/{ticker}/classification
   beating the published slices on their axis only
 - `tests/integration/accounts/holdings.rs` — weights stored per axis, replaced whole and dropped
   with the override; each refused shape answered `422` on its field
-- `DiversificationSection.test.tsx`, `e2e/analysis.spec.ts`
+- `DiversificationSection.test.tsx`, `e2e/analysis.spec.ts` (in demo mode, a fund weighed by hand
+  leaves the unclassified list of that axis only)
+- `HoldingClassificationModal.test.tsx` — a detailed breakdown sent as weights without its empty
+  lines, a key offered once, the saved weights reopened, a total above 100 refused, a line that
+  is not a share flagged with its reason
 
 ## Links
 

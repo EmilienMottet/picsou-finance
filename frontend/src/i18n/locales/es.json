@@ -505,7 +505,14 @@
       "refreshQueued": "Consulta iniciada para {{count}} valores. Vuelva en un minuto.",
       "refreshAlready": "Ya hay una consulta en curso.",
       "editAria": "Clasificar {{ticker}}",
-      "andMore": "y {{count}} más."
+      "andMore": "y {{count}} más.",
+      "detailed": "Desglose detallado",
+      "weightKey": "{{axis}}, línea {{index}}",
+      "weightPercent": "Parte en porcentaje: {{name}}",
+      "removeWeight": "Quitar {{name}}",
+      "addWeight": "Añadir una línea",
+      "weightsOver": "El total supera el 100 %.",
+      "weightFlawed": "Una parte debe ser superior a 0, con tres decimales como máximo."
     },
     "drilldown": {
       "holdingCount_one": "en {{count}} línea",

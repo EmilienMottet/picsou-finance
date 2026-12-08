@@ -80,4 +80,31 @@ test.describe('Analysis', () => {
     // Only FCPE-DEMO (NO_PROFILE) gets a Classify button; INCOMPLETE_COMPOSITION never does.
     await expect(dialog.getByRole('button', { name: /Classer/ })).toHaveCount(1)
   })
+
+  test('should spread a fund classified by hand across sectors', async ({ page }) => {
+    await page.goto('/analysis')
+    await page.getByRole('tab', { name: 'Diversification' }).click()
+    await page
+      .getByRole('button', { name: 'Voir le détail du montant non classé', exact: true })
+      .click()
+    const dialog = page.getByRole('dialog').filter({ hasText: 'Positions non classées' })
+    await dialog.getByRole('tab', { name: /Secteurs/ }).click()
+    await expect(dialog.getByText('Actions Monde (FCPE)')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Classer FCPE-DEMO' }).click()
+
+    const editor = page.getByRole('dialog').filter({ hasText: 'Classer ce titre' })
+    await editor.getByLabel('Secteur', { exact: true }).click()
+    await page.getByRole('option', { name: 'Répartition détaillée', exact: true }).click()
+    await editor.getByLabel('Part en pourcentage : Technologie').fill('25,5')
+    // What the lines leave is where the breakdown will put it: shown, not left to guess.
+    await expect(editor.getByText('74,5 %')).toBeVisible()
+    await editor.getByRole('button', { name: 'Enregistrer' }).click()
+    await expect(editor).toBeHidden()
+
+    // The whole line is placed on the axis that was weighed, and only on that one.
+    await dialog.getByRole('tab', { name: /Secteurs/ }).click()
+    await expect(dialog.getByText('Actions Monde (FCPE)')).toHaveCount(0)
+    await dialog.getByRole('tab', { name: /Zones/ }).click()
+    await expect(dialog.getByText('Actions Monde (FCPE)')).toBeVisible()
+  })
 })

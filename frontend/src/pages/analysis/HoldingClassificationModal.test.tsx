@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { chooseSelectOption } from '@/test/radix-select'
+import { chooseSelectOption, getSelectOptionValues } from '@/test/radix-select'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -103,6 +103,111 @@ describe('HoldingClassificationModal', () => {
 
     // The inferred sector is shown but never pre-selected, so leaving country alone must send
     // null rather than adopting the provider's guess as a permanent override.
+    await waitFor(() =>
+      expect(classifyHolding).toHaveBeenCalledWith(3, 'AAPL', {
+        sectorKey: 'healthcare',
+        countryKey: null,
+        wealthTier: null,
+      }),
+    )
+  })
+
+  it('sends a detailed breakdown as weights, without the lines left empty', async () => {
+    holdingClassification.mockResolvedValue(view)
+    classifyHolding.mockResolvedValue(view)
+
+    renderModal(vi.fn())
+
+    await screen.findByText('common.save')
+    chooseSelectOption(screen.getByLabelText('analysis.classification.sector'), '__detailed__')
+    // The first line is there, on the first key, and a key is offered once.
+    fireEvent.change(screen.getByLabelText('analysis.classification.weightPercent'), {
+      target: { value: '25,5' },
+    })
+    fireEvent.click(screen.getByText('analysis.classification.addWeight'))
+    const keys = screen.getAllByLabelText('analysis.classification.weightKey')
+    expect(getSelectOptionValues(keys[1])).not.toContain('technology')
+    chooseSelectOption(keys[1], 'industrials')
+    fireEvent.change(screen.getAllByLabelText('analysis.classification.weightPercent')[1], {
+      target: { value: '19' },
+    })
+    fireEvent.click(screen.getByText('analysis.classification.addWeight'))
+    // What the lines leave is shown as the tail the breakdown will count.
+    expect(screen.getByText('holdings.insight.others')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('common.save'))
+
+    await waitFor(() =>
+      expect(classifyHolding).toHaveBeenCalledWith(3, 'AAPL', {
+        sectorKey: null,
+        countryKey: null,
+        wealthTier: null,
+        sectorWeights: [
+          { key: 'technology', percent: 25.5 },
+          { key: 'industrials', percent: 19 },
+        ],
+      }),
+    )
+  })
+
+  it('opens on the saved weights and refuses a total above 100', async () => {
+    holdingClassification.mockResolvedValue({
+      ...view,
+      countryWeights: [
+        { key: 'US', percent: 60 },
+        { key: 'FR', percent: 40 },
+      ],
+    })
+
+    renderModal(vi.fn())
+
+    await screen.findByText('common.save')
+    const shares = screen.getAllByLabelText('analysis.classification.weightPercent')
+    expect(shares.map((input) => (input as HTMLInputElement).value)).toEqual(['60', '40'])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('holdings.insight.others')).not.toBeInTheDocument()
+
+    fireEvent.change(shares[1], { target: { value: '40.001' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('analysis.classification.weightsOver')
+    expect(screen.getByText('common.save').closest('button')).toBeDisabled()
+
+    // Removing a line brings the total back under 100: the save is offered again.
+    fireEvent.click(screen.getAllByLabelText('analysis.classification.removeWeight')[1])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('common.save').closest('button')).toBeEnabled()
+  })
+
+  it('never saves lines that are not a composition, and a single key takes the axis back', async () => {
+    holdingClassification.mockResolvedValue({
+      ...view,
+      sectorWeights: [{ key: 'technology', percent: 100 }],
+    })
+    classifyHolding.mockResolvedValue(view)
+
+    renderModal(vi.fn())
+
+    await screen.findByText('common.save')
+    const save = () => screen.getByText('common.save').closest('button')
+    const share = () => screen.getByLabelText('analysis.classification.weightPercent')
+    // Saving an empty breakdown, or a share that is not one, would clear the sector in silence.
+    fireEvent.change(share(), { target: { value: '' } })
+    expect(save()).toBeDisabled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    // A line that holds something else than a share says why, as the API would refuse it.
+    for (const typed of ['-5', '0', '12,3456']) {
+      fireEvent.change(share(), { target: { value: typed } })
+      expect(save()).toBeDisabled()
+      expect(share()).toHaveAttribute('aria-invalid', 'true')
+      expect(screen.getByRole('alert')).toHaveTextContent('analysis.classification.weightFlawed')
+    }
+    fireEvent.change(share(), { target: { value: '12,345' } })
+    expect(share()).not.toHaveAttribute('aria-invalid')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(save()).toBeEnabled()
+    fireEvent.click(screen.getByLabelText('analysis.classification.removeWeight'))
+    expect(save()).toBeDisabled()
+
+    chooseSelectOption(screen.getByLabelText('analysis.classification.sector'), 'healthcare')
+    fireEvent.click(screen.getByText('common.save'))
     await waitFor(() =>
       expect(classifyHolding).toHaveBeenCalledWith(3, 'AAPL', {
         sectorKey: 'healthcare',

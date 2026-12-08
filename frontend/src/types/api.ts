@@ -2656,10 +2656,19 @@ export interface Diversification {
   securities: DiversificationSecurity[]
 }
 
+/** One weight of a hand-entered composition: a sector or country key and its share of the line. */
+export interface ClassificationWeight {
+  key: string
+  percent: number
+}
+
+/** An axis takes one key or weights, never both; the API omits the weights it does not hold. */
 export interface HoldingClassificationRequest {
   wealthTier: WealthTier | null
   sectorKey: string | null
   countryKey: string | null
+  sectorWeights?: ClassificationWeight[] | null
+  countryWeights?: ClassificationWeight[] | null
 }
 
 export interface HoldingClassificationResponse {
@@ -2667,6 +2676,8 @@ export interface HoldingClassificationResponse {
   wealthTier: WealthTier | null
   sectorKey: string | null
   countryKey: string | null
+  sectorWeights?: ClassificationWeight[] | null
+  countryWeights?: ClassificationWeight[] | null
 }
 
 /**
@@ -2679,6 +2690,8 @@ export interface HoldingClassificationView {
   wealthTier: WealthTier | null
   sectorKey: string | null
   countryKey: string | null
+  sectorWeights?: ClassificationWeight[] | null
+  countryWeights?: ClassificationWeight[] | null
   inferredSectorKey: string | null
   inferredCountryKey: string | null
   profileLooked: boolean

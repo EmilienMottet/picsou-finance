@@ -1,5 +1,6 @@
 import type {
   AllocationTargets,
+  ClassificationWeight,
   Diversification,
   EssentialExpenseEstimate,
   Projection,
@@ -268,6 +269,24 @@ export interface DemoHoldingClassification {
   wealthTier: string | null
   sectorKey: string | null
   countryKey: string | null
+  sectorWeights?: ClassificationWeight[] | null
+  countryWeights?: ClassificationWeight[] | null
+}
+
+/**
+ * What an override says of one axis, as shares of the line: one key for all of it, or the
+ * member's weights with what they leave below 100 % counted as "other", like the backend.
+ */
+function partsOf(
+  key: string | null,
+  weights: ClassificationWeight[] | null | undefined,
+): [label: string, share: number][] {
+  if (key) return [[key, 1]]
+  if (!weights?.length) return []
+  // Summed in thousandths of a percent, as stored: floats would leave a phantom rest at 100 %.
+  const named = weights.reduce((sum, weight) => sum + Math.round(weight.percent * 1000), 0)
+  const parts = weights.map((weight): [string, number] => [weight.key, weight.percent / 100])
+  return named < 100_000 ? [...parts, ['other', (100_000 - named) / 100_000]] : parts
 }
 
 function round2(n: number): number {
@@ -362,7 +381,9 @@ export function applyDemoClassifications(
       continue
     }
 
-    if (override.sectorKey) {
+    const sectorParts = partsOf(override.sectorKey, override.sectorWeights)
+    const countryParts = partsOf(override.countryKey, override.countryWeights)
+    if (sectorParts.length > 0) {
       const removed = sectorUnclassified.find((u) => matchTicker(u.ticker))
       if (removed) {
         sectorUnclassified = sectorUnclassified.filter((u) => !matchTicker(u.ticker))
@@ -370,13 +391,15 @@ export function applyDemoClassifications(
           sectorUnclassified.reduce((sum, u) => sum + u.unclassifiedValueEur, 0),
         )
         const nextClassified = round2(Math.max(0, totalValueEur - nextUncl))
-        sectorSlices = mergeSliceContribution(
-          sectorSlices,
-          override.sectorKey,
-          removed.ticker,
-          removed.unclassifiedValueEur,
-          nextClassified,
-        )
+        for (const [label, share] of sectorParts) {
+          sectorSlices = mergeSliceContribution(
+            sectorSlices,
+            label,
+            removed.ticker,
+            removed.unclassifiedValueEur * share,
+            nextClassified,
+          )
+        }
         if (!securities.some((s) => matchTicker(s.ticker))) {
           securities.push({
             ticker: removed.ticker,
@@ -388,7 +411,7 @@ export function applyDemoClassifications(
       }
     }
 
-    if (override.countryKey) {
+    if (countryParts.length > 0) {
       const removed = countryUnclassified.find((u) => matchTicker(u.ticker))
       if (removed) {
         countryUnclassified = countryUnclassified.filter((u) => !matchTicker(u.ticker))
@@ -396,13 +419,15 @@ export function applyDemoClassifications(
           countryUnclassified.reduce((sum, u) => sum + u.unclassifiedValueEur, 0),
         )
         const nextClassified = round2(Math.max(0, totalValueEur - nextUncl))
-        countrySlices = mergeSliceContribution(
-          countrySlices,
-          override.countryKey,
-          removed.ticker,
-          removed.unclassifiedValueEur,
-          nextClassified,
-        )
+        for (const [label, share] of countryParts) {
+          countrySlices = mergeSliceContribution(
+            countrySlices,
+            label,
+            removed.ticker,
+            removed.unclassifiedValueEur * share,
+            nextClassified,
+          )
+        }
         if (!securities.some((s) => matchTicker(s.ticker))) {
           securities.push({
             ticker: removed.ticker,
@@ -419,8 +444,8 @@ export function applyDemoClassifications(
         if (!matchTicker(line.ticker)) return line
         return {
           ...line,
-          sectorMissing: line.sectorMissing && !override.sectorKey,
-          countryMissing: line.countryMissing && !override.countryKey,
+          sectorMissing: line.sectorMissing && sectorParts.length === 0,
+          countryMissing: line.countryMissing && countryParts.length === 0,
         }
       })
       .filter((line) => line.sectorMissing || line.countryMissing)
