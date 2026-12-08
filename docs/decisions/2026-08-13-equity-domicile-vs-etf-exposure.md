@@ -1,7 +1,9 @@
 # ADR: A country breakdown mixes domicile and exposure, and says so
 
 > Date: 2026-08-13
-> Status: ✅ Active
+> Status: ✅ Active (amended 2026-12-04)
+> Amended by: [Hand-entered weights](./2026-12-04-hand-entered-weights.md): a single manual key
+> still sets `MIXED`, hand-entered weights do not.
 
 ## Context
 

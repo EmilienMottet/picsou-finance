@@ -741,6 +741,150 @@ async fn a_hand_classified_line_leaves_the_list_and_counts_as_classified() {
 }
 
 #[tokio::test]
+async fn hand_entered_weights_spread_the_line_and_count_the_rest_as_other() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    holding(&app, pea, "PSWORLD", "1", None).await;
+    price(&app, "PSWORLD", "1000").await;
+    let saved = client
+        .put(&format!(
+            "/api/accounts/{pea}/holdings/PSWORLD/classification"
+        ))
+        .json(&json!({
+            "sectorWeights": [{"key": "technology", "percent": 25.5}, {"key": "industrials", "percent": 4.5}],
+            "countryWeights": [{"key": "US", "percent": 60}, {"key": "FR", "percent": 39.5}],
+        }))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    // 30 % of named sectors is under the floor a provider's scrape must reach. A member's own
+    // figures are a statement, not a scrape: the other 70 % is "other", never unclassified.
+    let sectors = &body["sectors"];
+    assert_eq!(num(&slice(sectors, "technology")["valueEur"]), "255.00");
+    assert_eq!(num(&slice(sectors, "industrials")["valueEur"]), "45.00");
+    assert_eq!(num(&slice(sectors, "other")["valueEur"]), "700.00");
+    assert_eq!(num(&sectors["classifiedValueEur"]), "1000.00");
+    assert_eq!(sectors["unclassified"], json!([]));
+    // The score reads the named part only: 1 / (0.85² + 0.15²).
+    assert_eq!(num(&sectors["effectiveCount"]), "1.34");
+    // Weights are an exposure, like a fund's published slices: nothing is mixed in.
+    assert_eq!(sectors["basis"], "EXPOSURE");
+    let countries = &body["countries"];
+    // 99.5 % is not rounded up to 100 as a provider's near-complete slices are: the figures
+    // apply as typed, and the missing 0.5 % is "other".
+    assert_eq!(num(&slice(countries, "US")["valueEur"]), "600.00");
+    assert_eq!(num(&slice(countries, "FR")["valueEur"]), "395.00");
+    assert_eq!(num(&slice(countries, "other")["valueEur"]), "5.00");
+    assert_eq!(num(&countries["effectiveCount"]), "1.92");
+    assert_eq!(countries["basis"], "EXPOSURE");
+    assert_eq!(body["unclassified"], json!([]));
+    assert_eq!(num(&body["coveragePercent"]), "100.00");
+}
+
+#[tokio::test]
+async fn weights_beat_the_published_slices_on_their_axis_only() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    holding(&app, pea, "PSFUND", "1", None).await;
+    price(&app, "PSFUND", "1000").await;
+    sql(
+        &app,
+        "INSERT INTO security_profile (id, ticker, asset_type, status) VALUES (1, 'PSFUND', 'ETF', 'OK');
+         INSERT INTO security_composition_slice (profile_id, kind, label, percent) VALUES \
+         (1, 'SECTOR', 'technology', 100.000), (1, 'COUNTRY', 'US', 100.000)",
+    )
+    .await;
+    let path = format!("/api/accounts/{pea}/holdings/PSFUND/classification");
+    let saved = client
+        .put(&path)
+        .json(&json!({"sectorWeights": [{"key": "healthcare", "percent": 100}]}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+
+    let body = get_json(&client, "/api/analysis/diversification").await;
+    let sectors = body["sectors"]["slices"].as_array().unwrap();
+    assert_eq!(sectors.len(), 1, "{sectors:?}");
+    assert_eq!(sectors[0]["label"], "healthcare");
+    assert_eq!(num(&sectors[0]["valueEur"]), "1000.00");
+    // The axis the member left alone still reads the fund's own look-through.
+    assert_eq!(num(&slice(&body["countries"], "US")["valueEur"]), "1000.00");
+    assert_eq!(body["countries"]["basis"], "EXPOSURE");
+
+    // A single key on the other axis is one label for the whole line: that axis is mixed.
+    let keyed = client
+        .put(&path)
+        .json(
+            &json!({"sectorWeights": [{"key": "healthcare", "percent": 100}], "countryKey": "FR"}),
+        )
+        .send()
+        .await;
+    assert_eq!(keyed.status, 200, "{}", keyed.text());
+    let mixed = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(
+        num(&slice(&mixed["countries"], "FR")["valueEur"]),
+        "1000.00"
+    );
+    assert_eq!(mixed["countries"]["basis"], "MIXED");
+    assert_eq!(mixed["sectors"]["basis"], "EXPOSURE");
+
+    // The other way round: weighed countries beat the fund's own, and the sector axis, no longer
+    // weighed, reads the look-through again.
+    let swapped = client
+        .put(&path)
+        .json(&json!({"countryWeights": [{"key": "DE", "percent": 100}]}))
+        .send()
+        .await;
+    assert_eq!(swapped.status, 200, "{}", swapped.text());
+    let back = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(num(&slice(&back["countries"], "DE")["valueEur"]), "1000.00");
+    assert_eq!(
+        num(&slice(&back["sectors"], "technology")["valueEur"]),
+        "1000.00"
+    );
+}
+
+#[tokio::test]
+async fn weights_stay_with_the_member_who_typed_them() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let (bob, bob_client) = signed_in(&app, "bob").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    holding(&app, pea, "PSWORLD", "1", None).await;
+    price(&app, "PSWORLD", "1000").await;
+    share(&app, pea, alice, "50").await;
+    share(&app, pea, bob, "50").await;
+    let path = format!("/api/accounts/{pea}/holdings/PSWORLD/classification");
+    let saved = client
+        .put(&path)
+        .json(&json!({"sectorWeights": [{"key": "technology", "percent": 40}]}))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+
+    // The weights apply to alice's half of the line.
+    let hers = get_json(&client, "/api/analysis/diversification").await;
+    assert_eq!(
+        num(&slice(&hers["sectors"], "technology")["valueEur"]),
+        "200.00"
+    );
+    assert_eq!(num(&slice(&hers["sectors"], "other")["valueEur"]), "300.00");
+    // The co-owner holds the other half and reads none of them: the override is alice's.
+    assert_eq!(
+        get_json(&bob_client, &path).await.get("sectorWeights"),
+        None
+    );
+    let his = get_json(&bob_client, "/api/analysis/diversification").await;
+    assert_eq!(his["sectors"]["slices"], json!([]));
+    assert_eq!(his["unclassified"][0]["ticker"], "PSWORLD");
+    assert_eq!(num(&his["unclassified"][0]["valueEur"]), "500.00");
+}
+
+#[tokio::test]
 async fn the_projection_compounds_the_investable_base_only() {
     let app = TestApp::with_admin().await;
     let (alice, client) = signed_in(&app, "alice").await;

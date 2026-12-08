@@ -41,6 +41,9 @@ const V12_IBKR_TRADE_HISTORY: &str = include_str!("migrations/V12__ibkr_trade_hi
 
 const V13_YOMONI_CONNECTION: &str = include_str!("migrations/V13__yomoni_connection.sql");
 
+const V14_HOLDING_CLASSIFICATION_SLICE: &str =
+    include_str!("migrations/V14__holding_classification_slice.sql");
+
 /// Metadata table tracking applied SQLite schema migrations.
 pub const HISTORY_TABLE: &str = "picsou_sqlite_migrations";
 
@@ -195,6 +198,13 @@ pub fn migrations() -> Vec<SqliteMigration> {
             description: "yomoni connection",
             sql: V13_YOMONI_CONNECTION,
             checksum: sha256_checksum(V13_YOMONI_CONNECTION),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "14",
+            description: "holding classification slice",
+            sql: V14_HOLDING_CLASSIFICATION_SLICE,
+            checksum: sha256_checksum(V14_HOLDING_CLASSIFICATION_SLICE),
             mode: MigrationMode::Transactional,
         },
     ]

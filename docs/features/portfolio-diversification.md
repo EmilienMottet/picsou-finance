@@ -1,6 +1,6 @@
 # Feature: Portfolio diversification (sector + geography)
 
-> Last updated: 2026-11-27
+> Last updated: 2026-12-04
 
 ## Context
 
@@ -20,6 +20,7 @@ measure stated beside it.
 | ETF | look-through slices from `BoursoramaCompositionProvider` | look-through slices, same source |
 | Directly held share | **Yahoo `/v1/finance/search`** | **ISIN prefix**, read from the Boursorama quote page |
 | Anything the user disagrees with | `holding_classification.sector_key` | `holding_classification.country_key` |
+| A fund no provider covers | the member's weights, `holding_classification_slice` | the member's weights, same table |
 
 The equity source was not the obvious one. Boursorama's company page carries
 `fv_secteur_activite`, which looks like the answer and is not: it reads `n-d` for anything
@@ -72,7 +73,9 @@ the same ticker merges with it and names it; otherwise the UI shows the ticker. 
 filter applies: an override to a non-equity tier removes it. An unlinked ISIN has no profile and
 lands in the unclassified list. Hidden accounts are not filtered out, as for held lines.
 
-Per ticker, in order: manual override → ETF look-through → single-share profile → unclassified.
+Per ticker and per axis, in order: the member's single key → the member's
+[weights](#a-fund-no-provider-covers-weights) → ETF look-through → single-share profile →
+unclassified.
 
 For an ETF whose profile carries positive slices on an axis (`SECTOR` or `COUNTRY`):
 
@@ -209,8 +212,33 @@ reading your own earlier decision — and saving a pre-filled guess would freeze
 the value would stop tracking the provider forever. The guess is therefore shown as text and
 never pre-selected.
 
-Clearing all three fields deletes the row rather than storing a blank verdict, so "no override"
+Clearing every field deletes the row rather than storing a blank verdict, so "no override"
 and "deliberately unclassified" cannot diverge.
+
+### A fund no provider covers: weights
+
+One key files the whole line under one bucket. That is right for an unlisted company and wrong
+for a fund: the only honest single label for a world equity fund is its largest bucket, and a
+sleeve of such funds then reads as one sector and one country at 100 % coverage.
+
+So an axis of the override takes one key **or** weights: `sectorWeights` and `countryWeights`,
+lists of `{key, percent}` the member copies from the fund's factsheet. They are stored in
+`holding_classification_slice`, a member-scoped mirror of `security_composition_slice`, and go
+through the same `spread()` as a provider's slices. Three rules differ from a published
+composition, all recorded in the [ADR](../decisions/2026-12-04-hand-entered-weights.md):
+
+- **The rest is `other`, whatever the sum.** The 50 % floor guards against a broken scrape; a
+  member's figures are a statement. A multi-asset fund weighed for its equity part alone is
+  placed whole, its bond and cash part in `other`, which the score leaves out.
+- **Weights do not set `basis` to `MIXED`.** They are an exposure, like a fund's slices. A single
+  key still does.
+- **A `PUT` states the whole override.** The weights it does not carry are deleted, and an axis
+  that sends both a key and weights is refused (`422`).
+
+Each percent is above 0 with at most three decimals, keys are unique, `other` is reserved for the
+remainder, the sum is at most 100, and an axis holds at most 30 entries. A weighed sector is a
+taxonomy key as the look-through spells them (lower-case letters, digits, underscores): the
+single `sector_key` is free text, but here "Other" would pass for a sector and count in the score.
 
 ### Key files
 
@@ -221,8 +249,9 @@ and "deliberately unclassified" cannot diverge.
 - `backend-rs/src/accounts/analysis/profiles.rs` — `load` (read) vs `refresh` (network)
 - `backend-rs/src/accounts/analysis/diversification.rs` — the roll-up
 - `backend-rs/src/accounts/tracked_fund.rs` — the key of an account tracking a fund
-- `backend-rs/src/accounts/classification.rs` — the manual override
+- `backend-rs/src/accounts/classification.rs` — the manual override and its weights
 - `backend-rs/migrations/V84__security_profile.sql`
+- `backend-rs/migrations/V167__holding_classification_slice.sql` — the member's weights
 - `backend-rs/src/accounts/analysis/profiles.rs` — the on-demand pass
 - `SecurityIdentityService.java` — ticker → ISIN, recorded at sync
 - `backend-rs/src/market/justetf.rs` — fees, policy, fallback breakdown
@@ -240,7 +269,7 @@ GET /api/analysis/diversification
        ├─ readable EQUITY accounts → lines (not tiered elsewhere) → weigh once → value by ticker
        ├─ tracked fund accounts (no holdings) → one line on the linked ticker ▸ ISIN
        ├─ SecurityProfileService.load(tickers)          one query, no network
-       └─ per ticker: override ▸ ETF slices (≥99% normalized if no explicit other, 50–99% tail to other, <50% tail unclassified) ▸ share profile ▸ unclassified
+       └─ per ticker and axis: single key ▸ member's weights (rest to other) ▸ ETF slices (≥99% normalized if no explicit other, 50–99% tail to other, <50% tail unclassified) ▸ share profile ▸ unclassified
             └─ N_eff per axis (named slices only, excluding other), coverage + unplaced lines reported
 
 SchedulerService.refreshSecurityProfiles()  (Sundays 03:45, ≤40 tickers)
@@ -250,7 +279,7 @@ POST /api/analysis/security-profiles/refresh  (on demand, same cap, one at a tim
        └─ if STOCK: EquityProfileProviders, merged field by field
 
 PUT /api/accounts/{id}/holdings/{ticker}/classification
-  └─ HoldingClassificationService — owner-gated write, row keyed on (member, ticker)
+  └─ HoldingClassificationService — owner-gated write, row keyed on (member, ticker), weights replaced whole
 ```
 
 ## Technical choices
@@ -266,6 +295,7 @@ PUT /api/accounts/{id}/holdings/{ticker}/classification
 | Coverage stated, never renormalised | A score over 60% of a portfolio must not read as a score over all of it | Renormalising to the classified part silently |
 | Unlisted holdings get `private_equity` / `XU` | An ELTIF is not a failed lookup, it is a class of asset; without a home it sat in the to-classify list forever | Leaving them unclassified; using `ZZ`, which CLDR defines as *Unknown Region* and would conflate a verdict with an absent answer |
 | Override keyed `(member, ticker)` | Survives the prune that deletes `account_holding` rows a provider stops reporting | A column on `account_holding` |
+| Member's weights in their own table, rest counted as `other` | A fund is not one sector; profiles are global and refreshed, an override is one member's; the 50 % floor is for scrapes | One label per fund; member rows in `security_composition_slice`; a JSON column; the provider floor ([ADR](../decisions/2026-12-04-hand-entered-weights.md)) |
 | Palette extracted to `lib/chart-palette.ts` | One ETF's sectors and the whole portfolio's should read as the same chart at two scales | A second palette in the new component |
 
 ## Gotchas / Pitfalls
@@ -281,6 +311,9 @@ PUT /api/accounts/{id}/holdings/{ticker}/classification
 - **The country breakdown mixes two quantities** once a directly held share contributes — index
   exposure for funds, domicile for shares. `basis` says which, and the UI notes it. See the
   [ADR](../decisions/2026-08-13-equity-domicile-vs-etf-exposure.md).
+- **Hand-entered weights are a snapshot.** Nothing refreshes them when the fund's composition
+  drifts, and they mask whatever a provider publishes later for that ticker, as a single key
+  does. Clearing them restores the provider's answer.
 - **`coveragePercent` is the more generous of the two axes.** A holding counts as classified when
   *either* sector or country could be placed; the per-axis truth is in each `Breakdown`.
 - **Duplicate raw labels from a provider are never summed.** Distinct raw sub-sector labels mapping
@@ -308,13 +341,18 @@ PUT /api/accounts/{id}/holdings/{ticker}/classification
   shares applied once, `N_eff` on concentrated vs even portfolios, `EXPOSURE` vs `MIXED`, a line
   the provider files as real estate left out, the member's tier beating the provider's
 - `tests/integration/accounts/analysis.rs` — a tracked account as one line spread by its profile,
-  merged with a held line, unclassified while unlinked, left out when overridden out of equity
+  merged with a held line, unclassified while unlinked, left out when overridden out of equity;
+  hand-entered weights spread with their rest in `other` and the basis left `EXPOSURE`, and
+  beating the published slices on their axis only
+- `tests/integration/accounts/holdings.rs` — weights stored per axis, replaced whole and dropped
+  with the override; each refused shape answered `422` on its field
 - `DiversificationSection.test.tsx`, `e2e/analysis.spec.ts`
 
 ## Links
 
 - ADR: [Domicile vs exposure](../decisions/2026-08-13-equity-domicile-vs-etf-exposure.md)
 - ADR: [Persisted security profiles](../decisions/2026-08-13-persisted-security-profiles.md)
+- ADR: [Hand-entered weights for a fund no provider covers](../decisions/2026-12-04-hand-entered-weights.md)
 - Related: [Security Insight](./security-insight.md) — the per-ETF composition this builds on
 - Related: [Wealth pyramid](./wealth-pyramid.md) — the same Analysis page, and the same override row
 - Related: [Tracked fund](./tracked-fund.md) — an account without lines counted as the fund it holds

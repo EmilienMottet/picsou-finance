@@ -514,6 +514,182 @@ async fn an_override_with_surrounding_spaces_updates_reads_and_clears_without_du
     assert_eq!(rows, 0);
 }
 
+async fn count(app: &TestApp, table: &str) -> i64 {
+    picsou::db::query_scalar(&format!("SELECT count(*) FROM {table}"))
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn weights_are_stored_per_axis_replaced_whole_and_dropped_with_the_override() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    let path = format!("/api/accounts/{pea}/holdings/world/classification");
+    let saved = client
+        .put(&path)
+        .json(&json!({
+            "sectorWeights": [{"key": "technology", "percent": 25.5}, {"key": "industrials", "percent": 19}],
+            "countryKey": "US",
+        }))
+        .send()
+        .await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let body = saved.json();
+    assert_eq!(body["ticker"], "WORLD");
+    assert_eq!(body["countryKey"], "US");
+    assert_eq!(body.get("sectorKey"), None);
+    assert_eq!(body.get("countryWeights"), None);
+    // In the order they were sent, at the column's scale on both engines.
+    assert_eq!(body["sectorWeights"][0]["key"], "technology");
+    assert_eq!(num(&body["sectorWeights"][0]["percent"]), "25.500");
+    assert_eq!(body["sectorWeights"][1]["key"], "industrials");
+    assert_eq!(num(&body["sectorWeights"][1]["percent"]), "19.000");
+    let view = get_json(&client, &path).await;
+    assert_eq!(view["sectorWeights"], body["sectorWeights"]);
+    assert_eq!(view["countryKey"], "US");
+    // A refused PUT writes nothing: what was saved is still there.
+    let refused = client
+        .put(&path)
+        .json(&json!({"sectorWeights": [{"key": "technology", "percent": 101}]}))
+        .send()
+        .await;
+    assert_eq!(refused.status, 422, "{}", refused.text());
+    assert_eq!(get_json(&client, &path).await, view);
+
+    // A PUT replaces the weights whole, and a single key takes its axis back.
+    let replaced = client
+        .put(&path)
+        .json(&json!({"sectorKey": "energy", "countryWeights": [{"key": "FR", "percent": 100}]}))
+        .send()
+        .await;
+    assert_eq!(replaced.status, 200, "{}", replaced.text());
+    assert_eq!(replaced.json()["sectorKey"], "energy");
+    assert_eq!(replaced.json().get("sectorWeights"), None);
+    let kept: String = picsou::db::query_scalar("SELECT kind FROM holding_classification_slice")
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(kept, "COUNTRY");
+
+    // Weights alone are an override: the row stays. Clearing everything drops it and its slices.
+    let alone = client
+        .put(&path)
+        .json(&json!({"countryWeights": [{"key": "FR", "percent": 60}]}))
+        .send()
+        .await;
+    assert_eq!(alone.status, 200, "{}", alone.text());
+    assert_eq!(count(&app, "holding_classification").await, 1);
+    let cleared = client.put(&path).json(&json!({})).send().await;
+    assert_eq!(cleared.json(), json!({"ticker": "WORLD"}));
+    assert_eq!(count(&app, "holding_classification").await, 0);
+    assert_eq!(count(&app, "holding_classification_slice").await, 0);
+}
+
+#[tokio::test]
+async fn weights_that_are_not_a_composition_are_a_422_naming_the_field_and_write_nothing() {
+    let app = TestApp::with_admin().await;
+    let (alice, client) = signed_in(&app, "alice").await;
+    let pea = simple(&app, alice, "PEA", "0").await;
+    let path = format!("/api/accounts/{pea}/holdings/WORLD/classification");
+    let too_many: Vec<_> = (0..31)
+        .map(|i| json!({"key": format!("sector_{i}"), "percent": 1}))
+        .collect();
+    for (body, field) in [
+        // One answer per axis: a single key or weights.
+        (
+            json!({"sectorKey": "energy", "sectorWeights": [{"key": "technology", "percent": 50}]}),
+            "sectorWeights",
+        ),
+        (
+            json!({"sectorWeights": [{"key": "technology", "percent": 60}, {"key": "energy", "percent": 40.001}]}),
+            "sectorWeights",
+        ),
+        (json!({"sectorWeights": too_many}), "sectorWeights"),
+        (
+            json!({"sectorWeights": [{"key": "technology", "percent": 10}, {"key": "technology", "percent": 20}]}),
+            "sectorWeights[1].key",
+        ),
+        // The remainder is "other": it is not a key to weigh.
+        (
+            json!({"sectorWeights": [{"key": "other", "percent": 10}]}),
+            "sectorWeights[0].key",
+        ),
+        (
+            json!({"sectorWeights": [{"key": "technology", "percent": 0}]}),
+            "sectorWeights[0].percent",
+        ),
+        (
+            json!({"sectorWeights": [{"key": "technology", "percent": 12.3456}]}),
+            "sectorWeights[0].percent",
+        ),
+        (
+            json!({"sectorWeights": [{"key": "technology", "percent": 100.5}]}),
+            "sectorWeights[0].percent",
+        ),
+        (
+            json!({"sectorWeights": [{"key": "technology", "percent": -1}]}),
+            "sectorWeights[0].percent",
+        ),
+        // A weight missing a field is refused by name, not as an unreadable body.
+        (
+            json!({"sectorWeights": [{"key": "technology"}]}),
+            "sectorWeights[0].percent",
+        ),
+        (
+            json!({"sectorWeights": [{"percent": 10}]}),
+            "sectorWeights[0].key",
+        ),
+        // Sector keys are spelled as the look-through spells them: "Other" is not a sector.
+        (
+            json!({"sectorWeights": [{"key": "Other", "percent": 10}]}),
+            "sectorWeights[0].key",
+        ),
+        (
+            json!({"sectorWeights": [{"key": " ", "percent": 10}]}),
+            "sectorWeights[0].key",
+        ),
+        (
+            json!({"countryWeights": [{"key": "fr", "percent": 10}]}),
+            "countryWeights[0].key",
+        ),
+        (
+            json!({"countryKey": "US", "countryWeights": [{"key": "FR", "percent": 10}]}),
+            "countryWeights",
+        ),
+        (
+            json!({"countryWeights": [{"key": "FR", "percent": 70}, {"key": "US", "percent": 30.001}]}),
+            "countryWeights",
+        ),
+        (
+            json!({"countryWeights": [{"key": "FR", "percent": 10}, {"key": "FR", "percent": 20}]}),
+            "countryWeights[1].key",
+        ),
+    ] {
+        let refused = client.put(&path).json(&body).send().await;
+        assert_eq!(refused.status, 422, "{body}: {}", refused.text());
+        assert!(
+            refused.json()["errors"].get(field).is_some(),
+            "{body}: {}",
+            refused.text()
+        );
+    }
+    assert_eq!(count(&app, "holding_classification").await, 0);
+
+    // The cap itself is a composition.
+    let full: Vec<_> = (0..30)
+        .map(|i| json!({"key": format!("sector_{i}"), "percent": 1}))
+        .collect();
+    let accepted = client
+        .put(&path)
+        .json(&json!({"sectorWeights": full}))
+        .send()
+        .await;
+    assert_eq!(accepted.status, 200, "{}", accepted.text());
+    assert_eq!(count(&app, "holding_classification_slice").await, 30);
+}
+
 #[tokio::test]
 async fn holding_update_overflowing_cost_basis_returns_validation_error() {
     let app = TestApp::with_admin().await;

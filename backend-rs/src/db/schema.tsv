@@ -274,6 +274,11 @@ column	holding_classification	sector_key	varchar
 column	holding_classification	ticker	varchar
 column	holding_classification	updated_at	timestamptz
 column	holding_classification	wealth_tier	varchar
+column	holding_classification_slice	classification_id	int8
+column	holding_classification_slice	id	int8
+column	holding_classification_slice	kind	varchar
+column	holding_classification_slice	label	varchar
+column	holding_classification_slice	percent	numeric
 column	ibkr_connection	created_at	timestamptz
 column	ibkr_connection	credentials_generation	int4
 column	ibkr_connection	id	int8

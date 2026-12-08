@@ -828,6 +828,8 @@ whether you are confirming a guess or reading your own earlier decision.
 
 `profileLooked` is false when no lookup has run for the ticker, so "no sector" reads as "not
 asked yet" rather than "unknowable". Readable-gated, not owner-gated: looking is not a write.
+An axis the member weighed carries `sectorWeights` or `countryWeights` instead of its key, in the
+shape the `PUT` takes; both are omitted when unset.
 
 ---
 
@@ -837,21 +839,39 @@ The member's own verdict on what a holding is, overriding whatever was inferred 
 type and the price providers. Needed because a wrapper does not determine the asset — a gold ETC
 and a bitcoin ETP both live in an ordinary brokerage account.
 
-**Body** — every field optional; null means "stop overriding this one", and the three are
-independent so correcting a sector does not drop a tier set earlier:
+**Body** — every field optional. A `PUT` states the whole override: a field left out or null
+stops overriding that one, so send the tier again when correcting a sector:
 ```json
 { "wealthTier": "ALTERNATIVE", "sectorKey": "basic_materials", "countryKey": "FR" }
 ```
 
 **Response `200`:**
 ```json
-{ "ticker": "GLD", "wealthTier": "ALTERNATIVE", "sectorKey": null, "countryKey": null }
+{ "ticker": "GLD", "wealthTier": "ALTERNATIVE", "sectorKey": "basic_materials", "countryKey": "FR" }
 ```
 
 Stored per `(member, ticker)` rather than per holding row, so one correction covers the same
-security in every account and survives a sync that drops and recreates the holding. Sending all
-three fields null deletes the override. Requires ownership of the account, not merely read
+security in every account and survives a sync that drops and recreates the holding. Sending
+every field null deletes the override. Requires ownership of the account, not merely read
 access: a co-owner must not rewrite how someone else's holdings are counted.
+
+A fund is not one sector or one country: an axis takes weights instead of its key, the member's
+own look-through.
+```json
+{
+  "sectorWeights": [{ "key": "technology", "percent": 25.5 }, { "key": "industrials", "percent": 19 }],
+  "countryKey": "US"
+}
+```
+The response echoes them at three decimals (`25.500`). What the weights leave below 100 % is
+counted as `other` by the diversification breakdown. The weights of an axis are replaced whole:
+a `PUT` that does not carry them deletes them.
+
+**Errors:** `422` naming the field when an axis has both a key and weights; a weight misses its
+key or its percent; a percent is not above 0, is above 100 or has more than three decimals; a key
+is repeated, is `other`, is not a lower-case sector key (letters, digits, underscores, 40
+characters at most) or, for a country, not ISO alpha-2; the weights sum past 100; or an axis has
+more than 30 entries.
 
 ### 4. Real estate — `/api/real-estate`
 
@@ -1051,8 +1071,9 @@ Both scores are computed over the **classified** part only. `coveragePercent`,
 portfolio cannot be read as one over all of it. A ticker in `pendingTickers` has no profile yet —
 "not looked up", not "unknowable".
 
-`basis` is `EXPOSURE` when every contribution came from a fund look-through, `MIXED` once a
-directly held share contributed its ISIN domicile. The two are different quantities; see the
+`basis` is `EXPOSURE` when every contribution came from a look-through, a fund's published
+slices or the member's own weights, and `MIXED` once a directly held share contributed its ISIN
+domicile or a line was filed under a single hand-picked key. The two are different quantities; see the
 [ADR](../../docs/decisions/2026-08-13-equity-domicile-vs-etf-exposure.md).
 
 #### `GET /api/analysis/projection?years={n}`

@@ -12,7 +12,7 @@ use serde::Serialize;
 use super::java_hash::hash_order;
 use super::math::{jmin, percent_of, rounded_int, scale2};
 use super::profiles::{self, ProfileSlice};
-use crate::accounts::classification::{HoldingClassification, overrides_of};
+use crate::accounts::classification::{HoldingClassification, overrides_of, weights_of};
 use crate::accounts::tracked_fund;
 use crate::db::AsDbHandle;
 use crate::error::AppResult;
@@ -324,6 +324,7 @@ pub async fn diversification(
     let shares = access::shares_for(&mut *conn, &accounts, member_id).await?;
     let batch = ValuationBatch::load(&mut *conn, &accounts).await?;
     let overrides = overrides_of(&mut *conn, member_id).await?;
+    let weights = weights_of(&mut *conn, member_id).await?;
     let tracked = tracked_fund::keys(&mut *conn, &accounts.iter().collect::<Vec<_>>()).await?;
     let prefetch_accounts: Vec<_> = accounts
         .iter()
@@ -473,17 +474,25 @@ pub async fn diversification(
         let origin = origins.get(ticker);
         let mut placed_sector = false;
         let mut placed_country = false;
-        // The member's verdict beats anything inferred, field by field.
+        let own = weights.get(ticker).map_or(&[][..], Vec::as_slice);
+        // The member's verdict beats anything inferred, axis by axis: one key for the whole
+        // line, or their own weights.
         if let Some(sector) = over.and_then(|o| o.sector_key.as_deref()) {
             sector_totals.add(sector, ticker, value);
             sector_classified += value;
             sector_mixed = true;
+            placed_sector = true;
+        } else if spread_weights(own, "SECTOR", ticker, value, &mut sector_totals) {
+            sector_classified += value;
             placed_sector = true;
         }
         if let Some(country) = over.and_then(|o| o.country_key.as_deref()) {
             country_totals.add(country, ticker, value);
             country_classified += value;
             country_mixed = true;
+            placed_country = true;
+        } else if spread_weights(own, "COUNTRY", ticker, value, &mut country_totals) {
+            country_classified += value;
             placed_country = true;
         }
         let Some(profile) = raw_profile.filter(|p| p.was_looked_up()) else {
@@ -742,6 +751,36 @@ fn spread(
         target.add(OTHER_SLICE_LABEL, ticker, remainder);
     }
     value
+}
+
+/// Places a holding across the member's own weights for `kind`, and says whether it had any.
+///
+/// The weights are an exposure, spread like a published look-through and never flagged as
+/// mixed. What they leave below 100 % is handed to [`spread`] as an explicit `"other"`, so the
+/// whole line is placed whatever the sum: the 50 % floor guards against a broken scrape, and a
+/// member's figures are a statement, not a scrape.
+fn spread_weights(
+    weights: &[ProfileSlice],
+    kind: &str,
+    ticker: &str,
+    value: Decimal,
+    target: &mut AxisTotals,
+) -> bool {
+    let mut slices: Vec<ProfileSlice> =
+        weights.iter().filter(|s| s.kind == kind).cloned().collect();
+    if slices.is_empty() {
+        return false;
+    }
+    let named: Decimal = slices.iter().map(|s| s.percent).sum();
+    if named < Decimal::ONE_HUNDRED {
+        slices.push(ProfileSlice {
+            kind: kind.to_owned(),
+            label: OTHER_SLICE_LABEL.to_owned(),
+            percent: Decimal::ONE_HUNDRED - named,
+        });
+    }
+    spread(&slices, kind, ticker, value, target);
+    true
 }
 
 fn spread_normalized(
